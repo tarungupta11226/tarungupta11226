@@ -11,17 +11,17 @@
 <meta property="og:description" content="A calibrated 125M emotion classifier plus a LoRA-tuned 1.5B chat model, trained in about two hours on a free Colab T4.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,300;0,400;0,600;0,700;1,400&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="blog.css?v=1">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="blog.css?v=3">
 </head>
 <body>
 
 <header class="bar">
   <div class="wrap bar-inner">
-    <a class="brand" href="../index.html">Tarun Gupta</a>
+    <a class="brand" href="index.html">Tarun Gupta</a>
     <nav aria-label="Site">
-      <a href="../index.html">Portfolio</a>
-      <a href="../index.html#blog">All posts</a>
+      <a href="index.html">Portfolio</a>
+      <a href="index.html#blog">All posts</a>
     </nav>
   </div>
   <div class="progress"><span id="readBar"></span></div>
@@ -30,15 +30,14 @@
 <section class="hero">
   <div class="wrap">
     <p class="kicker">Euno-1:</p>
-    <h1>Decoupling Emotional Perception from Generation in a 1.7B Open-Weight Stack</h1>
+    <h1>Decoupling Emotional Perception from Generation in a 1.7B <span style="white-space:nowrap">Open-Weight</span> Stack</h1>
   </div>
 </section>
 
 <section class="meta-band">
   <div class="wrap">
     <div class="meta-grid">
-      <div><h4>Author</h4><p><a href="../index.html">Tarun Gupta</a></p></div>
-      <div><h4>Affiliations</h4><p>Origin Labs (Founder &amp; Chief Scientist)<br>Independent High School Research</p></div>
+      <div><h4>Author</h4><p><a href="index.html">Tarun Gupta</a></p></div>
       <div><h4>Published</h4><p>December 19, 2026</p></div>
     </div>
     <div class="post-links">
@@ -108,7 +107,7 @@
   <p>Euno-1 is a modular three-stage pipeline totaling ~1.69B parameters (Apache 2.0). You can test the live system and watch its emotion bars, valence/arousal trajectory, and raw prompt header update turn by turn on the <a href="https://huggingface.co/spaces/originlabs-ai/euno-1-demo" target="_blank" rel="noopener">Hugging Face Space demo</a>.</p>
 
   <figure class="figure">
-    <img src="images/euno-1-overview.png" alt="Overview of the Euno-1 pipeline" loading="lazy" onerror="this.closest('figure').remove()">
+    <img src="blog-images/euno-1-overview.png" alt="Overview of the Euno-1 pipeline" loading="lazy" onerror="this.closest('figure').remove()">
     <figcaption>Euno-1 overview: classifier, affect engine and chat model.</figcaption>
   </figure>
 
@@ -182,7 +181,7 @@
   <p class="table-note"><strong>Protocol:</strong> Same GoEmotions test split for all models (accuracy on CUDA; latency = median of 100 single-message passes on a 2-core Colab CPU). Tuned selects one global threshold on validation with a ≥1-label fallback; @0.5 uses a fixed 0.5 threshold with no fallback. Lower ECE is better. Bold marks the best value in each column.</p>
 
   <figure class="figure">
-    <img src="images/classifier-comparison.png" alt="Classifier comparison on the GoEmotions test split" loading="lazy" onerror="this.closest('figure').remove()">
+    <img src="blog-images/classifier-comparison.png" alt="Classifier comparison on the GoEmotions test split" loading="lazy" onerror="this.closest('figure').remove()">
     <figcaption>Classifier comparison on the GoEmotions test split.</figcaption>
   </figure>
 
@@ -190,7 +189,7 @@
   <p>The per-emotion chart immediately exposes why:</p>
 
   <figure class="figure">
-    <img src="images/per-emotion-f1.png" alt="Per-emotion F1 for Euno-1, SamLowe and TF-IDF on the GoEmotions test split" loading="lazy" onerror="this.closest('figure').remove()">
+    <img src="blog-images/per-emotion-f1.png" alt="Per-emotion F1 for Euno-1, SamLowe and TF-IDF on the GoEmotions test split" loading="lazy" onerror="this.closest('figure').remove()">
     <figcaption>Per-emotion F1 on the GoEmotions test split.</figcaption>
   </figure>
 
@@ -215,7 +214,7 @@
   </div>
 
   <figure class="figure">
-    <img src="images/calibration.png" alt="Calibration and selective accuracy of the Euno-1 emotion classifier" loading="lazy" onerror="this.closest('figure').remove()">
+    <img src="blog-images/calibration.png" alt="Calibration and selective accuracy of the Euno-1 emotion classifier" loading="lazy" onerror="this.closest('figure').remove()">
     <figcaption>Calibration and selective accuracy on the full test split.</figcaption>
   </figure>
 
@@ -276,7 +275,7 @@
   <p class="table-note">Subsets per system: low-certainty prompts = 6, high-arousal = 26, negative-valence = 17. Bold marks the best value in columns with a ↑ or ↓ marker; header leaks are tied at 0.000 for all three systems.</p>
 
   <figure class="figure">
-    <img src="images/chat-metrics.png" alt="Automated chat metrics for the three systems" loading="lazy" onerror="this.closest('figure').remove()">
+    <img src="blog-images/chat-metrics.png" alt="Automated chat metrics for the three systems" loading="lazy" onerror="this.closest('figure').remove()">
     <figcaption>Automated chat metrics for Systems A, B and C.</figcaption>
   </figure>
 
@@ -353,7 +352,7 @@
   </div>
 
   <figure class="figure">
-    <img src="images/speed-benchmark.png" alt="Latency and throughput on Colab and laptop CPU" loading="lazy" onerror="this.closest('figure').remove()">
+    <img src="blog-images/speed-benchmark.png" alt="Latency and throughput on Colab and laptop CPU" loading="lazy" onerror="this.closest('figure').remove()">
     <figcaption>Latency and throughput on Colab and on a laptop CPU.</figcaption>
   </figure>
 
@@ -394,12 +393,12 @@
   </div>
 
   <div class="post-foot">
-    <span>Tarun Gupta · Origin Labs · December 19, 2026</span>
-    <span><a href="../index.html#blog">← Back to portfolio</a> &nbsp;·&nbsp; <a href="#top">Back to top ↑</a></span>
+    <span>Tarun Gupta · December 19, 2026</span>
+    <span><a href="index.html#blog">← Back to portfolio</a> &nbsp;·&nbsp; <a href="#top">Back to top ↑</a></span>
   </div>
 
 </main>
 
-<script src="blog.js?v=1"></script>
+<script src="blog.js?v=3"></script>
 </body>
 </html>

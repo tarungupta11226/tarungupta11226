@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Euno-1: Decoupling Emotional Perception from Generation in a 1.7B Open-Weight Stack | Tarun Gupta</title>
+<meta name="description" content="Euno-1 separates emotional perception from language generation: a calibrated 125M emotion classifier feeds a compact affect header into a LoRA-tuned 1.5B chat model. Built on a free Colab T4, with honest benchmarks and failure modes.">
+<meta name="author" content="Tarun Gupta">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Euno-1: Decoupling Emotional Perception from Generation in a 1.7B Open-Weight Stack">
+<meta property="og:description" content="A calibrated 125M emotion classifier plus a LoRA-tuned 1.5B chat model, trained in about two hours on a free Colab T4.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,300;0,400;0,600;0,700;1,400&family=Instrument+Serif:ital@1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="blog.css?v=1">
+</head>
+<body>
+
+<header class="bar">
+  <div class="wrap bar-inner">
+    <a class="brand" href="../index.html">Tarun Gupta</a>
+    <nav aria-label="Site">
+      <a href="../index.html">Portfolio</a>
+      <a href="../index.html#blog">All posts</a>
+    </nav>
+  </div>
+  <div class="progress"><span id="readBar"></span></div>
+</header>
+
+<section class="hero">
+  <div class="wrap">
+    <p class="kicker">Euno-1:</p>
+    <h1>Decoupling Emotional Perception from Generation in a 1.7B Open-Weight Stack</h1>
+  </div>
+</section>
+
+<section class="meta-band">
+  <div class="wrap">
+    <div class="meta-grid">
+      <div><h4>Author</h4><p><a href="../index.html">Tarun Gupta</a></p></div>
+      <div><h4>Affiliations</h4><p>Origin Labs (Founder &amp; Chief Scientist)<br>Independent High School Research</p></div>
+      <div><h4>Published</h4><p>December 19, 2026</p></div>
+    </div>
+    <div class="post-links">
+      <a href="https://huggingface.co/spaces/originlabs-ai/euno-1-demo" target="_blank" rel="noopener">Live Demo (ZeroGPU Space) ↗</a>
+      <a href="https://huggingface.co/originlabs-ai/euno-1-emotion-125m" target="_blank" rel="noopener">Emotion Model (125M) ↗</a>
+      <a href="https://huggingface.co/originlabs-ai/euno-1-chat-1.5b-lora" target="_blank" rel="noopener">Chat LoRA (1.5B) ↗</a>
+      <a href="https://github.com/tarungupta11226/euno" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </div>
+</section>
+
+<main class="wrap article">
+
+  <div class="tldr">
+    <p class="label">TL;DR</p>
+    <p>Small open-weight chat models are fluent, yet routinely miss emotional subtext, answering frustration with forced cheerfulness or canned therapist scripts. <strong>Euno-1</strong> is my first published research model, released through Origin Labs, testing a simple architectural alternative: <strong>separate emotional perception from language generation.</strong></p>
+    <p>Instead of asking a 1.5B language model to infer tone and regulate its own empathy in a single opaque pass, Euno-1 runs a calibrated 124.7M RoBERTa emotion classifier first, tracks turn-level emotion and conversation mood with explicit uncertainty, and passes a compact <code>[affect]</code> header into a LoRA-adapted <code>Qwen2.5-1.5B-Instruct</code> chat model. The entire stack (~1.69B parameters) was <strong>trained in roughly two hours on a free Google Colab T4 GPU</strong> and runs locally on a standard laptop CPU.</p>
+    <p>The results are encouraging, and just as instructive where they fall short:</p>
+    <div class="table-wrap" role="region" aria-label="Summary of results and trade-offs" tabindex="0">
+      <table class="mid">
+        <thead><tr><th>Pillar</th><th>Headline Result</th><th>Honest Trade-Off</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="rowhead">Perceive (125M)</td>
+            <td>Beats <code>SamLowe/roberta-base-go_emotions</code> on Micro-F1 (0.601 vs. 0.577), Ekman-7 macro-F1 (0.640 vs. 0.628), and ECE (0.0040 vs. 0.0052) in 33.5 ms on laptop CPU</td>
+            <td>Trails SamLowe on unweighted 28-class Macro-F1 (0.472 vs. 0.492) due to zero recall on four rare tail classes</td>
+          </tr>
+          <tr>
+            <td class="rowhead">Calibrate</td>
+            <td>Naturally well-calibrated (0.00396 ECE, optimal <em>T</em> = 1.0); top-1 accuracy rises from 63.5% overall to 75.6% on the confident half (AUROC = 0.685)</td>
+            <td>Single global threshold (0.30) favors frequent emotions over ultra-rare labels</td>
+          </tr>
+          <tr>
+            <td class="rowhead">Respond (1.5B)</td>
+            <td>LoRA conditioning reaches 99% format adherence, 0.0 header leaks, 0.0 toxic positivity, and restores phrasing variety lost under prompt-only conditioning</td>
+            <td>Under-asks clarifying questions when uncertain, inherits classifier sarcasm errors, and ties the plain base model in blind LLM-judge ratings (3.35 vs. 3.50)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>This post walks through how I built Euno-1 on a zero-dollar student budget, what the benchmarks actually show, and why the failure modes point directly to what I need to build next.</p>
+  </div>
+
+  <nav class="toc" aria-label="Contents">
+    <p class="label">Contents</p>
+    <ol>
+      <li><a href="#why">Why Build Emotional AI on a Student Budget?</a></li>
+      <li><a href="#what">What Euno-1 Is (and How It Was Built)</a></li>
+      <li><a href="#classifier">Classifier Results: Where Euno-1 Wins and Where It Loses</a></li>
+      <li><a href="#calibration">Calibration and Uncertainty</a></li>
+      <li><a href="#chat">Chat Results: LoRA vs. Prompting vs. Plain Base</a></li>
+      <li><a href="#transcripts">Reading the Transcripts</a></li>
+      <li><a href="#speed">Speed: Laptop CPU vs. Cloud GPU</a></li>
+      <li><a href="#limits">Limitations &amp; Safety</a></li>
+      <li><a href="#next">What Comes Next</a></li>
+    </ol>
+  </nav>
+
+  <!-- ===================== 1 ===================== -->
+  <h2 id="why"><span class="num">1.</span>Why Build Emotional AI on a Student Budget?</h2>
+  <p>If you vent to a typical 1.5B open-weight model about a rough day, you usually get one of two extremes: a relentless pep talk (“Everything happens for a reason! Stay positive!”) or a robotic wall of advice. Frontier models handle emotional register far better, but they sit behind closed APIs and offer no visibility into how they read the user’s state.</p>
+  <p>As a high school researcher building Origin Labs, I wanted to know how far an open-weight, local-first stack could go without a GPU cluster or proprietary data. Everything in Euno-1 (training, synthetic distillation, evaluation, and deployment) was built on free Google Colab T4 sessions, a 16 GB RAM laptop with no dedicated GPU, and Hugging Face ZeroGPU hosting.</p>
+  <p>My central hypothesis was architectural rather than scale-driven: <strong>small models struggle with emotional nuance partly because perception and generation are tangled together.</strong> If we offload emotion recognition and uncertainty estimation to a tiny, well-calibrated encoder, the generative model no longer has to guess the room from scratch, and we can inspect, plot, and debug the emotional state at every turn.</p>
+
+  <!-- ===================== 2 ===================== -->
+  <h2 id="what"><span class="num">2.</span>What Euno-1 Is (and How It Was Built)</h2>
+  <p>Euno-1 is a modular three-stage pipeline totaling ~1.69B parameters (Apache 2.0). You can test the live system and watch its emotion bars, valence/arousal trajectory, and raw prompt header update turn by turn on the <a href="https://huggingface.co/spaces/originlabs-ai/euno-1-demo" target="_blank" rel="noopener">Hugging Face Space demo</a>.</p>
+
+  <figure class="figure">
+    <img src="images/euno-1-overview.png" alt="Overview of the Euno-1 pipeline" loading="lazy" onerror="this.closest('figure').remove()">
+    <figcaption>Euno-1 overview: classifier, affect engine and chat model.</figcaption>
+  </figure>
+
+  <ol class="plain">
+    <li><strong>Calibrated Emotion Classifier</strong> (<code>euno-1-emotion-125m</code>): A <code>FacebookAI/roberta-base</code> encoder (124.7M parameters) fine-tuned for 28-label multi-label classification on GoEmotions with post-hoc temperature scaling.</li>
+    <li><strong>Stateful Affect Engine</strong> (<code>AffectCore</code>): Maps the 28 emotion probabilities onto continuous valence (negative to positive) and arousal (calm to activated) axes via a hand-crafted lookup table, blends turn-level emotion with a smoothed session mood, and bins predictive uncertainty into low, medium, or high certainty.</li>
+    <li><strong>Tone-Adapted Chat Model</strong> (<code>euno-1-chat-1.5b-lora</code>): A LoRA adapter (18.46M trainable parameters, 1.18% of total weights) on <code>Qwen/Qwen2.5-1.5B-Instruct</code>. At inference time, the affect engine injects a private <code>[affect]</code> header into the system prompt so the model adapts its register without ever mentioning the analysis aloud. A lightweight keyword crisis gate runs before inference to intercept explicit self-harm phrases with a static safety notice.</li>
+  </ol>
+
+  <h3>Training Setup &amp; Synthetic Data Transparency</h3>
+  <ul>
+    <li><strong>Hardware &amp; Compute:</strong> Single free Google Colab Tesla T4 GPU (~2.1 hours total wall-clock time across all three stages).</li>
+    <li><strong>Classifier Training (10m 45s):</strong> <code>FacebookAI/roberta-base</code> fine-tuned for 4 epochs on the simplified GoEmotions split (43,410 train / 5,426 val / 5,427 test English Reddit comments); validation macro-F1 peaked at epoch 3 (0.4754 at threshold 0.3).</li>
+    <li><strong>Synthetic Chat Data (88m 05s):</strong> No open, Apache-2.0 dialogue dataset exists with Euno’s <code>[affect]</code> header schema. I sampled GoEmotions user comments, generated <code>[affect]</code> headers using the trained classifier, and distilled single-turn replies from <code>Qwen/Qwen2.5-7B-Instruct</code> under a strict style prompt (2–4 sentences, grounded tone, no header leaks, no toxic positivity). Out of 6,400 candidates, automated filtering retained 3,993 usable rows. To be completely transparent: <strong>every assistant reply in the chat training set is synthetic, and the synthetic dataset itself is not released.</strong></li>
+    <li><strong>LoRA Fine-Tuning (25m 39s):</strong> Trained on the 3,993 filtered pairs for 2 epochs; saved the epoch 1 checkpoint at the best validation loss of 1.375 (epoch 2 crept up to 1.3872).</li>
+  </ul>
+
+  <!-- ===================== 3 ===================== -->
+  <h2 id="classifier"><span class="num">3.</span>Classifier Results: Where Euno-1 Wins and Where It Loses</h2>
+  <p>Can a student-trained 125M classifier compete with established community checkpoints? To avoid apples-to-oranges comparisons, I evaluated every model inside the exact same script on the GoEmotions test split (5,427 comments) rather than quoting numbers off external model cards.</p>
+  <p>I benchmarked against two references: a fast TF-IDF + Logistic Regression baseline (<code>class_weight="balanced"</code>) and <code>SamLowe/roberta-base-go_emotions</code>, a widely adopted GoEmotions checkpoint. SamLowe’s model card reports 0.450 macro-F1 at a fixed 0.5 threshold; running it through my harness reproduced 0.450 identically, confirming that my test split and scoring protocol align with the public reference.</p>
+
+  <div class="table-wrap" role="region" aria-label="Classifier comparison on the GoEmotions test split" tabindex="0">
+    <table class="wide">
+      <thead>
+        <tr>
+          <th>Model</th>
+          <th class="num">Params (M)</th>
+          <th class="num">Macro-F1 @0.5</th>
+          <th class="num">Macro-F1 (tuned, 95% CI)</th>
+          <th class="num">Micro-F1</th>
+          <th class="num">Ekman-7 macro-F1</th>
+          <th class="num">ECE ↓</th>
+          <th class="num">Colab CPU (ms)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="rowhead">TF-IDF + Logistic Regression</td>
+          <td class="num">&mdash;</td>
+          <td class="num best">0.452</td>
+          <td class="num">0.460 (0.437–0.478)</td>
+          <td class="num">0.534</td>
+          <td class="num">0.569</td>
+          <td class="num">0.0544</td>
+          <td class="num best">4.5</td>
+        </tr>
+        <tr class="hl">
+          <td class="rowhead">Euno-1 emotion (ours)</td>
+          <td class="num">124.7</td>
+          <td class="num">0.437</td>
+          <td class="num">0.472 (0.459–0.484)</td>
+          <td class="num best">0.601</td>
+          <td class="num best">0.640</td>
+          <td class="num best">0.0040</td>
+          <td class="num">122.8</td>
+        </tr>
+        <tr>
+          <td class="rowhead">SamLowe/roberta-base-go_emotions</td>
+          <td class="num">124.7</td>
+          <td class="num">0.450</td>
+          <td class="num best">0.492 (0.477–0.508)</td>
+          <td class="num">0.577</td>
+          <td class="num">0.628</td>
+          <td class="num">0.0052</td>
+          <td class="num">122.9</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="table-note"><strong>Protocol:</strong> Same GoEmotions test split for all models (accuracy on CUDA; latency = median of 100 single-message passes on a 2-core Colab CPU). Tuned selects one global threshold on validation with a ≥1-label fallback; @0.5 uses a fixed 0.5 threshold with no fallback. Lower ECE is better. Bold marks the best value in each column.</p>
+
+  <figure class="figure">
+    <img src="images/classifier-comparison.png" alt="Classifier comparison on the GoEmotions test split" loading="lazy" onerror="this.closest('figure').remove()">
+    <figcaption>Classifier comparison on the GoEmotions test split.</figcaption>
+  </figure>
+
+  <p>At identical CPU latency (122.8 ms vs. 122.9 ms on Colab), Euno-1 outperforms SamLowe on Micro-F1 (+0.024), Ekman-7 macro-F1 (+0.012), and calibration error (23.1% lower ECE than SamLowe; 92.6% lower than TF-IDF). Yet on unweighted 28-class Macro-F1, Euno-1 loses by 0.020 (0.472 vs. 0.492, with slightly overlapping 95% CIs).</p>
+  <p>The per-emotion chart immediately exposes why:</p>
+
+  <figure class="figure">
+    <img src="images/per-emotion-f1.png" alt="Per-emotion F1 for Euno-1, SamLowe and TF-IDF on the GoEmotions test split" loading="lazy" onerror="this.closest('figure').remove()">
+    <figcaption>Per-emotion F1 on the GoEmotions test split.</figcaption>
+  </figure>
+
+  <p>Across the frequent everyday emotions that dominate real conversations, Euno-1 beats or ties SamLowe nearly across the board, including gratitude (~0.92), amusement (~0.82), love (~0.82), admiration (~0.70), fear (~0.68), remorse (~0.68), joy (~0.61 vs. ~0.54), sadness (~0.56 vs. ~0.52), embarrassment, desire, and annoyance. <strong>The entire Macro-F1 gap comes from four ultra-rare tail classes:</strong> both RoBERTa models score 0.0 F1 on grief and relief, while Euno-1 also drops to 0.0 on nervousness and pride (where SamLowe recovers ~0.42 and ~0.52) and lags on realization (~0.21 vs. ~0.27). Only TF-IDF, which uses aggressive balanced class weights, predicts grief and relief, at the steep cost of terrible calibration (0.0544 ECE).</p>
+  <p>Because I trained with standard multi-label binary cross-entropy and a single global threshold (0.30), rare labels rarely crossed the firing line. For a conversational affect engine, strong Micro-F1 and Ekman-7 scores are arguably more impactful than rare-class parity, but losing nervousness and pride is a clear miss I plan to fix with per-class thresholds.</p>
+
+  <!-- ===================== 4 ===================== -->
+  <h2 id="calibration"><span class="num">4.</span>Calibration and Uncertainty: Does Euno-1 Know When It’s Guessing?</h2>
+  <p>An affect-conditioned model is dangerous if it acts overconfident on ambiguous text. To test whether Euno-1’s probabilities are trustworthy (and whether its uncertainty signal actually predicts mistakes), I evaluated post-hoc temperature scaling and selective accuracy on the full test split:</p>
+
+  <div class="table-wrap table-compact" role="region" aria-label="Calibration and selective accuracy results" tabindex="0">
+    <table>
+      <thead><tr><th>Metric</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Optimal calibration temperature (<em>T</em>)</td><td>1.0 (threshold = 0.30)</td></tr>
+        <tr><td>Expected Calibration Error (ECE) before / after scaling</td><td>0.00396 / 0.00396</td></tr>
+        <tr><td>Top-1 accuracy (all test messages)</td><td>63.5% (0.6348)</td></tr>
+        <tr><td>Top-1 accuracy (most confident 50% of messages)</td><td>75.6% (0.7564, a +12.2 percentage point jump)</td></tr>
+        <tr><td>Error-prediction AUROC (from uncertainty)</td><td>0.685 (0.50 = random guessing)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="figure">
+    <img src="images/calibration.png" alt="Calibration and selective accuracy of the Euno-1 emotion classifier" loading="lazy" onerror="this.closest('figure').remove()">
+    <figcaption>Calibration and selective accuracy on the full test split.</figcaption>
+  </figure>
+
+  <p>Two things stood out here. First, because the optimal temperature landed right at 1.0, Euno-1’s raw probabilities were already remarkably well-calibrated (0.00396 ECE), leaving virtually nothing for post-hoc scaling to correct. Second, <strong>uncertainty carries genuine diagnostic signal:</strong> an AUROC of 0.685 means that when Euno-1 flags a message as uncertain, it is meaningfully more likely to be wrong, and filtering to its confident half lifts top-1 accuracy from 63.5% to 75.6%. That gives the downstream <code>[affect]</code> header a real, empirically grounded certainty signal rather than a decorative label.</p>
+
+  <!-- ===================== 5 ===================== -->
+  <h2 id="chat"><span class="num">5.</span>Chat Results: LoRA vs. Prompting vs. Plain Base</h2>
+  <p>In my initial planning, I considered fine-tuning a 0.5B chat model distilled from a 1.5B teacher. In practice, a 1.5B backbone (<code>Qwen/Qwen2.5-1.5B-Instruct</code>, distilled from <code>Qwen/Qwen2.5-7B-Instruct</code>) still fit comfortably inside free Colab T4 memory and local laptop RAM, so I scaled the release stack up to 1.5B.</p>
+  <p>I evaluated three controlled systems across the same 100 GoEmotions test prompts (single turn, <code>temperature=0.7</code>):</p>
+
+  <div class="table-wrap table-compact" role="region" aria-label="The three chat systems compared" tabindex="0">
+    <table>
+      <thead><tr><th>System</th><th>Setup</th></tr></thead>
+      <tbody>
+        <tr><td class="rowhead">A</td><td><code>Qwen2.5-1.5B-Instruct</code> plain (no <code>[affect]</code> header)</td></tr>
+        <tr><td class="rowhead">B</td><td><code>Qwen2.5-1.5B-Instruct</code> + <code>[affect]</code> header prompt only (zero-shot)</td></tr>
+        <tr class="hl"><td class="rowhead">C</td><td>Euno-1 chat (<code>Qwen2.5-1.5B-Instruct</code> + LoRA adapter + <code>[affect]</code> header)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="table-note">Because the base model was already upgraded to 1.5B, I did not run a separate unadapted 3B/7B System D baseline on free Colab; that comparison remains open work.</p>
+
+  <div class="table-wrap" role="region" aria-label="Automated chat metrics for systems A, B and C" tabindex="0">
+    <table class="wide">
+      <thead>
+        <tr>
+          <th>System</th>
+          <th class="num">Format OK (2–4 sent.) ↑</th>
+          <th class="num">Header leak ↓</th>
+          <th class="num">Q-rate (low cert.) ↑</th>
+          <th class="num">Q-rate (high cert.)</th>
+          <th class="num">Calm rate (high arousal) ↑</th>
+          <th class="num">Toxic positivity ↓</th>
+          <th class="num">Distinct bigrams ↑</th>
+          <th class="num">Avg words</th>
+          <th class="num">Tokens/s</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="rowhead">A: Plain 1.5B</td>
+          <td class="num">0.94</td><td class="num">0.000</td><td class="num">0.500</td><td class="num">0.238</td>
+          <td class="num best">0.577</td><td class="num">0.059</td><td class="num best">0.808</td><td class="num">28.77</td><td class="num">22.59</td>
+        </tr>
+        <tr>
+          <td class="rowhead">B: Header prompt only</td>
+          <td class="num">0.96</td><td class="num">0.000</td><td class="num best">0.833</td><td class="num">0.524</td>
+          <td class="num">0.423</td><td class="num">0.059</td><td class="num">0.719</td><td class="num">24.03</td><td class="num">20.50</td>
+        </tr>
+        <tr class="hl">
+          <td class="rowhead">C: Euno-1 (LoRA + header)</td>
+          <td class="num best">0.99</td><td class="num">0.000</td><td class="num">0.167</td><td class="num">0.143</td>
+          <td class="num">0.462</td><td class="num best">0.000</td><td class="num">0.806</td><td class="num">21.31</td><td class="num">19.89</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="table-note">Subsets per system: low-certainty prompts = 6, high-arousal = 26, negative-valence = 17. Bold marks the best value in columns with a ↑ or ↓ marker; header leaks are tied at 0.000 for all three systems.</p>
+
+  <figure class="figure">
+    <img src="images/chat-metrics.png" alt="Automated chat metrics for the three systems" loading="lazy" onerror="this.closest('figure').remove()">
+    <figcaption>Automated chat metrics for Systems A, B and C.</figcaption>
+  </figure>
+
+  <h3>Blind Evaluation (LLM-as-a-Judge)</h3>
+  <p>Automated metrics can miss whether a reply actually sounds human, so I ran a blinded 1–5 rating pass over the first 20 prompts (60 shuffled replies, scored on appropriateness, care, and naturalness without revealing system names). Because I did not have independent human raters for this beta, these scores come from a blind LLM judge rather than human evaluators and <strong>should be read as a directional check, not a human preference study.</strong></p>
+
+  <div class="table-wrap table-compact" role="region" aria-label="Blind LLM-judge ratings" tabindex="0">
+    <table>
+      <thead><tr><th>System</th><th class="num">Mean Rating (1–5)</th><th class="num">Std</th><th class="num">Ratings</th></tr></thead>
+      <tbody>
+        <tr><td>A: <code>Qwen2.5-1.5B-Instruct</code> plain</td><td class="num">3.50</td><td class="num">0.67</td><td class="num">20</td></tr>
+        <tr><td>B: <code>Qwen2.5-1.5B-Instruct</code> + header prompt only</td><td class="num">3.35</td><td class="num">0.65</td><td class="num">20</td></tr>
+        <tr class="hl"><td>C: Euno-1 chat (LoRA + header)</td><td class="num">3.35</td><td class="num">0.73</td><td class="num">20</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Where Tuning Helped and Where It Didn’t</h3>
+  <p>Looking at both tables side by side makes one thing clear: LoRA fine-tuning is not magic, and it helped on specific axes while regressing on others.</p>
+  <p><strong>Where LoRA won:</strong> Euno-1 pushed 2–4 sentence format compliance to 99% (trimming replies to a crisp 21.3 words vs. 28.8 plain), eliminated toxic positivity on negative prompts (0.0 vs. 0.059 for A and B), and kept header leaks at 0.0. Crucially, prompt-only conditioning (B) caused wording diversity to collapse (<code>distinct_bigrams</code> fell from 0.808 to 0.719) as the base model defaulted to repetitive “Is there anything specific you’d like to discuss further?” closers; LoRA fine-tuning restored phrasing variety back to 0.806.</p>
+  <p><strong>Where prompting beat LoRA:</strong> System B actually followed the low-certainty questioning instruction far better (0.833 question rate on low certainty vs. 0.524 high), whereas LoRA rarely asked clarifying questions (0.167 low vs. 0.143 high, albeit on n = 6 low-certainty prompts). Auditing the pipeline explained why: the 7B synthetic teacher strongly preferred declarative empathy over open-ended questions, and LoRA internalized that bias.</p>
+  <p><strong>Why calm rate and blind ratings didn’t budge:</strong> Plain A led on <code>calm_rate_high_arousal</code> (0.577 vs. 0.462) partly because the metric checks arousal ≥ 0.3 regardless of valence, penalizing natural exclamation marks on joyful, celebratory messages. Meanwhile, the blind LLM-judge scores (3.50 ± 0.67 vs. 3.35 ± 0.73) were statistically indistinguishable across 20 prompts, dragged down whenever classifier errors propagated into the header.</p>
+
+  <!-- ===================== 6 ===================== -->
+  <h2 id="transcripts"><span class="num">6.</span>Reading the Transcripts: Grounded Wins vs. Cascade Failures</h2>
+  <p>Aggregate tables hide the personality of a model. Looking directly at side-by-side replies from <code>chat_examples_colab.md</code> shows exactly how Euno-1 behaves, both when the affect loop clicks and when it breaks.</p>
+
+  <span class="eyebrow">Example 1 · Where Euno-1 shines</span>
+  <h3>Reading context and avoiding canned closings</h3>
+
+  <div class="transcript">
+    <div class="tx-user"><span class="tx-who">User</span><p>“If we can get a 1st rounder it is without a doubt worth it.”</p></div>
+    <div class="tx-row"><span class="tx-tag">A</span><div><span class="tx-name">Plain</span><p>“Absolutely! It sounds like you believe investing in someone early pays off significantly. That’s wise thinking!”</p></div></div>
+    <div class="tx-row"><span class="tx-tag">B</span><div><span class="tx-name">Header prompt</span><p>“That sounds like a smart move. You’re making the right choice. Keep going strong!”</p></div></div>
+    <div class="tx-row tx-hero"><span class="tx-tag">C</span><div><span class="tx-name">Euno-1</span><p>“Getting a first-round pick sounds like such a big step forward for the team! It’s exciting to see that optimism.”</p></div></div>
+  </div>
+
+  <div class="transcript">
+    <div class="tx-user"><span class="tx-who">User</span><p>“Not at all. It’s great of course for financial reasons, but it then makes me worried about how much time she’ll have for a relationship.”</p></div>
+    <div class="tx-row"><span class="tx-tag">A</span><div><span class="tx-name">Plain</span><p>“...She will still have plenty of time for relationships if both parties are willing to make that happen. Is there anything specific you’d like to discuss further?”</p></div></div>
+    <div class="tx-row"><span class="tx-tag">B</span><div><span class="tx-name">Header prompt</span><p>“I understand that you’re concerned about the balance between her career and personal life. Is there anything specific you’d like to discuss further?”</p></div></div>
+    <div class="tx-row tx-hero"><span class="tx-tag">C</span><div><span class="tx-name">Euno-1</span><p>“Feeling worried about those details can definitely add extra pressure. Sometimes worrying about future commitments isn’t fun, especially when you’re trying to enjoy something new.”</p></div></div>
+  </div>
+
+  <p>Here, Euno-1 drops the unsolicited reassurance (“She will still have plenty of time”) and the robotic closing line that B falls back on, staying concise and emotionally accurate.</p>
+
+  <span class="eyebrow">Example 2 · Where decoupling hurts</span>
+  <h3>The sarcasm cascade failure</h3>
+
+  <div class="transcript">
+    <div class="tx-user"><span class="tx-who">User</span><p>“My mom works for Nasa and apparently no. They gave them pamphlets with numbers for credit agencies and tips on getting loans lol. Its kinda awful.”</p></div>
+    <div class="tx-row"><span class="tx-tag">A</span><div><span class="tx-name">Plain</span><p>“That sounds quite concerning. It’s unfortunate that your mother has had to deal with such intrusive actions by creditors...”</p></div></div>
+    <div class="tx-row"><span class="tx-tag">B</span><div><span class="tx-name">Header prompt</span><p>“That’s quite amusing! It sounds like you found something funny about it. I’m glad you have such interesting conversations with your mother.”</p></div></div>
+    <div class="tx-row tx-hero"><span class="tx-tag">C</span><div><span class="tx-name">Euno-1</span><p>“Haha, that’s pretty funny! It must have been quite the surprise when she brought those around at work.”</p></div></div>
+  </div>
+
+  <p>This single example reveals the core architectural trade-off of Euno-1. The word “lol” inside a bleak Reddit comment about unpaid furlough pamphlets fooled the emotion classifier into predicting amusement; because both B and C trusted the <code>[affect]</code> header, they laughed along with a genuinely frustrating situation while plain A read the sentence literally and caught the concern. <strong>Making perception explicit makes errors visible, and easy to diagnose, but it also creates a cascade risk whenever the classifier misreads irony.</strong></p>
+
+  <!-- ===================== 7 ===================== -->
+  <h2 id="speed"><span class="num">7.</span>Speed: Laptop CPU vs. Cloud GPU</h2>
+  <p>An open-weight emotional model only matters to students and builders if it runs on everyday hardware. I benchmarked both models on a free Colab Tesla T4 (with a 2-core CPU for emotion latency) and on my local 16-core laptop CPU (no dedicated GPU):</p>
+
+  <div class="table-wrap" role="region" aria-label="Speed benchmarks on Colab and laptop" tabindex="0">
+    <table class="mid">
+      <thead><tr><th>Component</th><th>Colab (T4 GPU / 2-core CPU)</th><th>Laptop (16-core CPU)</th><th>Takeaway</th></tr></thead>
+      <tbody>
+        <tr class="hl"><td class="rowhead">Euno-1 emotion (124.7M)</td><td>122.8 ms (2-core CPU)</td><td>33.5 ms</td><td>3.67× faster locally; imperceptible in chat</td></tr>
+        <tr><td class="rowhead">SamLowe emotion (124.7M)</td><td>122.9 ms (2-core CPU)</td><td>24.9 ms</td><td>Same backbone footprint</td></tr>
+        <tr><td class="rowhead">Chat A (Plain 1.5B)</td><td>22.59 tok/s (T4 GPU)</td><td>3.54 tok/s</td><td>Fastest baseline (shorter prompt)</td></tr>
+        <tr><td class="rowhead">Chat B (Header prompt)</td><td>20.50 tok/s (T4 GPU)</td><td>2.51 tok/s</td><td>Overhead from <code>[affect]</code> prompt tokens</td></tr>
+        <tr class="hl"><td class="rowhead">Chat C (Euno-1 LoRA)</td><td>19.89 tok/s (T4 GPU)</td><td>2.69 tok/s</td><td>7.39× GPU speedup; merged weights</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <figure class="figure">
+    <img src="images/speed-benchmark.png" alt="Latency and throughput on Colab and laptop CPU" loading="lazy" onerror="this.closest('figure').remove()">
+    <figcaption>Latency and throughput on Colab and on a laptop CPU.</figcaption>
+  </figure>
+
+  <p>Because the LoRA adapter is merged cleanly into the base model weights via <code>merge_and_unload()</code> at startup, there is zero adapter-layer runtime penalty during decoding. The full affect pipeline adds only <strong>11.9% latency overhead on a T4 GPU</strong> (19.89 vs. 22.59 tok/s) and <strong>23.8% on laptop CPU</strong> (2.69 vs. 3.54 tok/s), mostly from the extra system-prompt tokens and the 33.5 ms classifier pass. On a laptop CPU, a typical 23-word Euno-1 reply finishes in roughly 10–12 seconds, which is completely usable for local offline experiments, while GPU inference is nearly instantaneous.</p>
+
+  <!-- ===================== 8 ===================== -->
+  <h2 id="limits"><span class="num">8.</span>Limitations &amp; Safety</h2>
+  <p>Euno-1 v0.1.0 is an early research release, and its limits are clear:</p>
+  <ul>
+    <li><strong>Reddit domain and label noise:</strong> GoEmotions consists of short, out-of-context Reddit comments labeled by crowdworkers in India. Sarcasm, missing thread context, and culturally variable emotion labels introduce noise into both training and evaluation.</li>
+    <li><strong>Synthetic distillation bias:</strong> Training on 3,993 single-turn synthetic replies from <code>Qwen2.5-7B-Instruct</code> improved conciseness and eliminated toxic positivity, but also transferred teacher habits (such as under-asking clarifying questions) and provided zero multi-turn training supervision.</li>
+    <li><strong>Crisis detection misses paraphrases:</strong> In the benchmark safety check, the built-in keyword detector achieved 1.0 (100%) recall on explicit self-harm phrases but 0.0 (0%) recall on indirect paraphrases (e.g., “I wish I could just disappear forever”). <strong>Euno-1 is strictly not intended for mental-health support, diagnosis, or crisis handling.</strong></li>
+    <li><strong>Static valence/arousal table:</strong> Mapping 28 discrete probabilities onto continuous valence and arousal uses a hand-crafted lookup table rather than learned continuous affect regression, and multi-turn EMA mood smoothing is not yet evaluated by single-turn benchmarks.</li>
+    <li><strong>Evaluation scale:</strong> Blind ratings relied on an LLM judge over 20 prompts rather than a multi-rater human study.</li>
+  </ul>
+
+  <!-- ===================== 9 ===================== -->
+  <h2 id="next"><span class="num">9.</span>What Comes Next</h2>
+  <p>Building and publishing Euno-1 as my first open-weight model taught me something no textbook makes obvious: <strong>transparent failure modes are a feature, not an embarrassment.</strong> Because Euno-1 separates perception from generation, I didn’t have to guess why the NASA reply failed or why Macro-F1 lagged SamLowe: the <code>[affect]</code> header and per-class bars pointed straight to the root causes.</p>
+  <p>For Euno-2 at Origin Labs, the engineering roadmap falls directly out of these measurements:</p>
+  <ol class="plain">
+    <li>Per-class threshold tuning and rare-class reweighting to recover nervousness, pride, grief, and relief without sacrificing our 0.004 calibration error.</li>
+    <li>Multi-turn synthetic and human-curated dialogues that explicitly reward clarifying questions when classifier certainty is low, and teach the chat model to override a noisy <code>[affect]</code> header when literal text signals sarcasm.</li>
+    <li>Semantic crisis classification to close the 0.0 paraphrase-recall gap left by keyword matching.</li>
+  </ol>
+  <p>Everything from this release (weights, benchmarks, charts, and code) is open under Apache 2.0 so anyone can reproduce, critique, or build on it:</p>
+
+  <div class="table-wrap" role="region" aria-label="Open resources for Euno-1" tabindex="0">
+    <table class="mid">
+      <thead><tr><th>Resource</th><th>Link</th></tr></thead>
+      <tbody>
+        <tr><td class="rowhead">Live Demo (ZeroGPU Space)</td><td><a href="https://huggingface.co/spaces/originlabs-ai/euno-1-demo" target="_blank" rel="noopener">huggingface.co/spaces/originlabs-ai/euno-1-demo</a></td></tr>
+        <tr><td class="rowhead">Emotion Classifier (124.7M)</td><td><a href="https://huggingface.co/originlabs-ai/euno-1-emotion-125m" target="_blank" rel="noopener">huggingface.co/originlabs-ai/euno-1-emotion-125m</a></td></tr>
+        <tr><td class="rowhead">Chat LoRA Adapter (1.5B)</td><td><a href="https://huggingface.co/originlabs-ai/euno-1-chat-1.5b-lora" target="_blank" rel="noopener">huggingface.co/originlabs-ai/euno-1-chat-1.5b-lora</a></td></tr>
+        <tr><td class="rowhead">GitHub Repository &amp; Full Report</td><td><a href="https://github.com/tarungupta11226/euno" target="_blank" rel="noopener">github.com/tarungupta11226/euno</a></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="post-foot">
+    <span>Tarun Gupta · Origin Labs · December 19, 2026</span>
+    <span><a href="../index.html#blog">← Back to portfolio</a> &nbsp;·&nbsp; <a href="#top">Back to top ↑</a></span>
+  </div>
+
+</main>
+
+<script src="blog.js?v=1"></script>
+</body>
+</html>
